@@ -47,6 +47,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
+    if not (1 <= args.year <= 9999):
+        print("error: --year must be between 1 and 9999", file=sys.stderr)
+        return 2
+
     if not args.log_file.is_file():
         print(f"error: log file not found: {args.log_file}", file=sys.stderr)
         return 2
@@ -68,8 +72,12 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        try:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        except OSError as exc:
+            print(f"error: could not write report to {args.output}: {exc}", file=sys.stderr)
+            return 2
 
     summary = report["summary"]
     print(f"Events analyzed: {summary['events_analyzed']}")

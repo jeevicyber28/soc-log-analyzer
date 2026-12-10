@@ -12,7 +12,7 @@ from .parser import AuthEvent
 
 @dataclass(frozen=True)
 class Alert:
-    """A explainable security alert produced by a detection rule."""
+    """An explainable security alert produced by a detection rule."""
 
     rule_id: str
     title: str
@@ -154,4 +154,7 @@ def detect_alerts(
                     )
                 )
 
-    return sorted(alerts, key=lambda alert: alert.last_seen)
+    return sorted(
+        alerts,
+        key=lambda alert: (alert.last_seen, alert.rule_id, alert.source_ip),
+    )
