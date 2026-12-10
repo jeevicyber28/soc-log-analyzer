@@ -1,8 +1,11 @@
 from datetime import datetime
+import json
+from pathlib import Path
 
 import pytest
 
 from soc_analyzer import build_report, detect_alerts, parse_line, parse_lines
+from soc_analyzer.cli import main as cli_main
 
 
 FAILED = (
@@ -93,3 +96,53 @@ def test_invalid_detection_configuration_is_rejected():
         detect_alerts(events, threshold=1)
     with pytest.raises(ValueError):
         detect_alerts(events, window=0)
+
+
+def test_malformed_syslog_month_and_impossible_date_are_ignored():
+    assert parse_line("Foo 10 09:00:01 h sshd[1]: Failed password for root from 192.0.2.1 port 22") is None
+    assert parse_line("Feb 30 09:00:01 h sshd[1]: Failed password for root from 192.0.2.1 port 22", year=2026) is None
+    with pytest.raises(ValueError):
+        parse_line(FAILED, year=0)
+
+
+def test_pam_rhost_first_and_failed_publickey_and_ipv6_parsing():
+    pam_rhost_first = (
+        "Dec 10 14:00:00 lab-host sshd[500]: pam_unix(sshd:auth): "
+        "authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=203.0.113.99  user=ops"
+    )
+    ev1 = parse_line(pam_rhost_first, year=2026)
+    assert ev1 is not None
+    assert ev1.event_type == "failed_login"
+    assert ev1.source_ip == "203.0.113.99"
+    assert ev1.username == "ops"
+
+    pam_no_user = (
+        "Dec 10 14:00:05 lab-host sshd[501]: pam_unix(sshd:auth): "
+        "authentication failure; logname= uid=0 euid=0 tty=ssh rhost=203.0.113.99"
+    )
+    ev2 = parse_line(pam_no_user, year=2026)
+    assert ev2 is not None
+    assert ev2.source_ip == "203.0.113.99"
+    assert ev2.username is None
+
+    pubkey_fail = "Dec 10 14:00:10 lab-host sshd[502]: Failed publickey for deploy from 2001:db8::10 port 51234 ssh2"
+    ev3 = parse_line(pubkey_fail, year=2026)
+    assert ev3 is not None
+    assert ev3.event_type == "failed_login"
+    assert ev3.source_ip == "2001:db8::10"
+    assert ev3.username == "deploy"
+
+
+def test_cli_generates_json_report_and_handles_invalid_args(tmp_path):
+    sample = Path(__file__).resolve().parent.parent / "samples" / "auth.log"
+    out_file = tmp_path / "nested" / "report.json"
+
+    rc = cli_main([str(sample), "--year", "2026", "--output", str(out_file)])
+    assert rc == 0
+    payload = json.loads(out_file.read_text(encoding="utf-8"))
+    assert payload["summary"]["events_analyzed"] == 11
+    assert payload["summary"]["alerts"] == 3
+
+    assert cli_main([str(sample), "--year", "0"]) == 2
+    assert cli_main([str(tmp_path / "missing.log")]) == 2
+    assert cli_main([str(sample), "--output", str(tmp_path)]) == 2
