@@ -37,9 +37,13 @@ _IP = r"(?P<ip>[0-9a-fA-F:.]+)"
 _USER = r"(?P<user>\S+)"
 
 _FAILED_PATTERNS = [
-    re.compile(rf"Failed password for (?:invalid user )?{_USER} from {_IP} port"),
+    re.compile(
+        rf"Failed (?:password|publickey|keyboard-interactive/pam) for "
+        rf"(?:invalid user )?{_USER} from {_IP} port"
+    ),
     re.compile(rf"Invalid user {_USER} from {_IP} port"),
     re.compile(rf"authentication failure;.*?user={_USER}.*?rhost={_IP}"),
+    re.compile(rf"authentication failure;.*?rhost={_IP}(?:.*?user={_USER})?"),
 ]
 _SUCCESS_RE = re.compile(
     rf"Accepted (?:password|publickey|keyboard-interactive/pam) for "
@@ -68,13 +72,18 @@ class AuthEvent:
         return data
 
 
-def _parse_timestamp(match: re.Match[str], year: int) -> datetime:
-    month = _MONTHS[match.group("month")]
+def _parse_timestamp(match: re.Match[str], year: int) -> datetime | None:
+    month = _MONTHS.get(match.group("month"))
+    if month is None:
+        return None
     day = int(match.group("day"))
     clock = match.group("time")
-    return datetime.strptime(
-        f"{year}-{month:02d}-{day:02d} {clock}", "%Y-%m-%d %H:%M:%S"
-    )
+    try:
+        return datetime.strptime(
+            f"{year}-{month:02d}-{day:02d} {clock}", "%Y-%m-%d %H:%M:%S"
+        )
+    except ValueError:
+        return None
 
 
 def _valid_ip(value: str) -> str | None:
@@ -86,9 +95,16 @@ def _valid_ip(value: str) -> str | None:
 
 def parse_line(line: str, *, year: int = 2026, line_number: int = 0) -> AuthEvent | None:
     """Parse one syslog-style line, returning an event only for auth activity."""
+    if not (1 <= year <= 9999):
+        raise ValueError("year must be between 1 and 9999")
+
     raw = line.rstrip("\n")
     prefix = _PREFIX_RE.match(raw)
     if not prefix:
+        return None
+
+    timestamp = _parse_timestamp(prefix, year)
+    if timestamp is None:
         return None
 
     message = prefix.group("message")
@@ -100,7 +116,7 @@ def parse_line(line: str, *, year: int = 2026, line_number: int = 0) -> AuthEven
         found = pattern.search(message)
         if found:
             event_type = "failed_login"
-            username = found.group("user")
+            username = found.groupdict().get("user")
             source_ip = _valid_ip(found.group("ip"))
             break
 
@@ -115,7 +131,7 @@ def parse_line(line: str, *, year: int = 2026, line_number: int = 0) -> AuthEven
         return None
 
     return AuthEvent(
-        timestamp=_parse_timestamp(prefix, year),
+        timestamp=timestamp,
         host=prefix.group("host"),
         process=prefix.group("process"),
         pid=int(prefix.group("pid")) if prefix.group("pid") else None,
