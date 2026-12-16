@@ -97,7 +97,7 @@ def detect_alerts(
         invalid_users = [
             event
             for event in source_events
-            if event.event_type == "failed_login" and "Invalid user" in event.message
+            if event.event_type == "failed_login" and "invalid user" in event.message.lower()
         ]
         invalid_window = _max_window(
             invalid_users, event_type="failed_login", window=window
