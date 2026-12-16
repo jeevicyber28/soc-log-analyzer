@@ -74,6 +74,18 @@ def test_invalid_user_probing_alert_is_created():
     assert probing[0].event_count == 3
 
 
+def test_lowercase_invalid_user_failed_password_triggers_probing_alert():
+    lines = [
+        f"Aug 25 09:2{i}:00 lab-host sshd[31{i}]: Failed password for invalid user guest{i} from 198.51.100.77 port 4100{i} ssh2"
+        for i in range(1, 4)
+    ]
+    alerts = detect_alerts(parse_lines(lines, year=2026), threshold=5, window=600)
+
+    probing = [alert for alert in alerts if alert.rule_id == "SSH-USER-PROBING-001"]
+    assert len(probing) == 1
+    assert probing[0].event_count == 3
+
+
 def test_report_contains_summary_counts():
     events = parse_lines([FAILED, SUCCESS], year=2026)
     report = build_report(
