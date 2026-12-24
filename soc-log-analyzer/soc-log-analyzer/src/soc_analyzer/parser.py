@@ -34,20 +34,22 @@ _PREFIX_RE = re.compile(
 )
 
 _IP = r"(?P<ip>[0-9a-fA-F:.]+)"
-_USER = r"(?P<user>\S+)"
+_USER = r"(?P<user>[^\s;,]+)"
 
 _FAILED_PATTERNS = [
     re.compile(
         rf"Failed (?:password|publickey|keyboard-interactive/pam) for "
-        rf"(?:invalid user )?{_USER} from {_IP} port"
+        rf"(?:invalid user )?{_USER} from {_IP} port",
+        re.IGNORECASE,
     ),
-    re.compile(rf"Invalid user {_USER} from {_IP} port"),
+    re.compile(rf"Invalid user {_USER} from {_IP} port", re.IGNORECASE),
     re.compile(rf"authentication failure;.*?user={_USER}.*?rhost={_IP}"),
     re.compile(rf"authentication failure;.*?rhost={_IP}(?:.*?user={_USER})?"),
 ]
 _SUCCESS_RE = re.compile(
     rf"Accepted (?:password|publickey|keyboard-interactive/pam) for "
-    rf"(?:invalid user )?{_USER} from {_IP} port"
+    rf"(?:invalid user )?{_USER} from {_IP} port",
+    re.IGNORECASE,
 )
 
 
@@ -95,10 +97,10 @@ def _valid_ip(value: str) -> str | None:
 
 def parse_line(line: str, *, year: int = 2026, line_number: int = 0) -> AuthEvent | None:
     """Parse one syslog-style line, returning an event only for auth activity."""
-    if not (1 <= year <= 9999):
+    if isinstance(year, bool) or not (1 <= year <= 9999):
         raise ValueError("year must be between 1 and 9999")
 
-    raw = line.rstrip("\n")
+    raw = line.rstrip("\r\n")
     prefix = _PREFIX_RE.match(raw)
     if not prefix:
         return None
