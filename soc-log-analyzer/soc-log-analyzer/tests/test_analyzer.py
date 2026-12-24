@@ -108,6 +108,10 @@ def test_invalid_detection_configuration_is_rejected():
         detect_alerts(events, threshold=1)
     with pytest.raises(ValueError):
         detect_alerts(events, window=0)
+    with pytest.raises(ValueError):
+        detect_alerts(events, threshold=True)
+    with pytest.raises(ValueError):
+        detect_alerts(events, window=True)
 
 
 def test_malformed_syslog_month_and_impossible_date_are_ignored():
@@ -115,6 +119,40 @@ def test_malformed_syslog_month_and_impossible_date_are_ignored():
     assert parse_line("Feb 30 09:00:01 h sshd[1]: Failed password for root from 192.0.2.1 port 22", year=2026) is None
     with pytest.raises(ValueError):
         parse_line(FAILED, year=0)
+    with pytest.raises(ValueError):
+        parse_line(FAILED, year=True)
+
+
+def test_crlf_mixed_case_invalid_user_and_pam_delimiter_parsing():
+    crlf_line = (
+        "Dec 24 08:00:00 lab-host sshd[600]: "
+        "Failed password for Invalid user admin from 198.51.100.88 port 50222 ssh2\r\n"
+    )
+    ev1 = parse_line(crlf_line, year=2026)
+    assert ev1 is not None
+    assert ev1.username == "admin"
+    assert ev1.source_ip == "198.51.100.88"
+    assert not ev1.raw.endswith("\r")
+    assert not ev1.message.endswith("\r")
+
+    pam_semicolon = (
+        "Dec 24 08:00:05 lab-host sshd[601]: pam_unix(sshd:auth): "
+        "authentication failure; user=ops; rhost=203.0.113.55\r\n"
+    )
+    ev2 = parse_line(pam_semicolon, year=2026)
+    assert ev2 is not None
+    assert ev2.username == "ops"
+    assert ev2.source_ip == "203.0.113.55"
+
+
+def test_same_second_failure_after_success_is_not_counted_as_preceding():
+    lines = [
+        "Dec 24 09:00:00 lab-host sshd[1]: Failed password for bob from 198.51.100.10 port 40001 ssh2",
+        "Dec 24 09:00:00 lab-host sshd[2]: Accepted password for bob from 198.51.100.10 port 40002 ssh2",
+        "Dec 24 09:00:00 lab-host sshd[3]: Failed password for bob from 198.51.100.10 port 40003 ssh2",
+    ]
+    alerts = detect_alerts(parse_lines(lines, year=2026), threshold=2, window=600)
+    assert not any(a.rule_id == "SSH-SUCCESS-AFTER-FAIL-001" for a in alerts)
 
 
 def test_pam_rhost_first_and_failed_publickey_and_ipv6_parsing():
