@@ -39,7 +39,7 @@ def _by_source(events: Iterable[AuthEvent]) -> dict[str, list[AuthEvent]]:
         if event.source_ip:
             grouped[event.source_ip].append(event)
     for source_events in grouped.values():
-        source_events.sort(key=lambda event: event.timestamp)
+        source_events.sort(key=lambda event: (event.timestamp, event.line_number))
     return grouped
 
 
@@ -65,9 +65,9 @@ def detect_alerts(
     The default threshold is five events in ten minutes. All rules operate on
     supplied log data only and do not perform network activity.
     """
-    if threshold < 2:
+    if isinstance(threshold, bool) or threshold < 2:
         raise ValueError("threshold must be at least 2")
-    if window <= 0:
+    if isinstance(window, bool) or window <= 0:
         raise ValueError("window must be greater than zero")
 
     grouped = _by_source(events)
@@ -131,7 +131,15 @@ def detect_alerts(
             preceding = [
                 failure
                 for failure in all_failures
-                if timedelta(0) <= success.timestamp - failure.timestamp <= timedelta(seconds=window)
+                if (
+                    timedelta(0)
+                    <= success.timestamp - failure.timestamp
+                    <= timedelta(seconds=window)
+                    and (
+                        failure.timestamp < success.timestamp
+                        or failure.line_number < success.line_number
+                    )
+                )
             ]
             if len(preceding) >= threshold:
                 alerts.append(
