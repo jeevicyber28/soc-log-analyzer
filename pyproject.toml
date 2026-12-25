@@ -20,6 +20,11 @@ classifiers = [
     "Topic :: Security",
 ]
 
+[project.urls]
+Homepage = "https://github.com/jeevicyber28/soc-log-analyzer"
+Repository = "https://github.com/jeevicyber28/soc-log-analyzer"
+Issues = "https://github.com/jeevicyber28/soc-log-analyzer/issues"
+
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
 
