@@ -9,7 +9,7 @@ import sys
 
 from .detections import detect_alerts
 from .parser import parse_lines
-from .report import build_report
+from .report import build_report, export_alerts_csv
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -22,6 +22,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--output",
         type=Path,
         help="Write the complete JSON report to this path",
+    )
+    parser.add_argument(
+        "--csv",
+        dest="csv_output",
+        type=Path,
+        help="Write formula-safe alert findings to a CSV file",
     )
     parser.add_argument(
         "--year",
@@ -79,6 +85,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: could not write report to {args.output}: {exc}", file=sys.stderr)
             return 2
 
+    if args.csv_output:
+        try:
+            args.csv_output.parent.mkdir(parents=True, exist_ok=True)
+            args.csv_output.write_text(export_alerts_csv(alerts), encoding="utf-8")
+        except OSError as exc:
+            print(f"error: could not write CSV report to {args.csv_output}: {exc}", file=sys.stderr)
+            return 2
+
     summary = report["summary"]
     print(f"Events analyzed: {summary['events_analyzed']}")
     print(f"Failed logins:   {summary['failed_logins']}")
@@ -87,13 +101,16 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Alerts:          {summary['alerts']}")
 
     for alert in alerts:
+        mitre_tag = f" [{alert.mitre_technique}]" if alert.mitre_technique else ""
         print(
-            f"[{alert.severity.upper()}] {alert.rule_id}: {alert.description} "
+            f"[{alert.severity.upper()}]{mitre_tag} {alert.rule_id}: {alert.description} "
             f"(lines {', '.join(map(str, alert.evidence_lines))})"
         )
 
     if args.output:
         print(f"JSON report:      {args.output}")
+    if args.csv_output:
+        print(f"CSV alerts:       {args.csv_output}")
     return 0
 
 
