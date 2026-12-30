@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Iterable
 
 from .parser import AuthEvent
+
+MITRE_MAPPINGS: dict[str, tuple[str, str]] = {
+    "SSH-BRUTE-FORCE-001": ("Credential Access", "T1110"),
+    "SSH-USER-PROBING-001": ("Discovery", "T1087"),
+    "SSH-SUCCESS-AFTER-FAIL-001": ("Initial Access", "T1078"),
+}
 
 
 @dataclass(frozen=True)
@@ -24,6 +30,8 @@ class Alert:
     event_count: int
     description: str
     evidence_lines: tuple[int, ...]
+    mitre_tactic: str = ""
+    mitre_technique: str = ""
 
     def to_dict(self) -> dict[str, object]:
         data = asdict(self)
@@ -57,6 +65,11 @@ def _max_window(events: list[AuthEvent], *, event_type: str, window: int) -> lis
     return best
 
 
+def _build_alert(**kwargs) -> Alert:
+    tactic, technique = MITRE_MAPPINGS.get(kwargs["rule_id"], ("", ""))
+    return Alert(mitre_tactic=tactic, mitre_technique=technique, **kwargs)
+
+
 def detect_alerts(
     events: Iterable[AuthEvent], *, threshold: int = 5, window: int = 600
 ) -> list[Alert]:
@@ -77,7 +90,7 @@ def detect_alerts(
         failures = _max_window(source_events, event_type="failed_login", window=window)
         if len(failures) >= threshold:
             alerts.append(
-                Alert(
+                _build_alert(
                     rule_id="SSH-BRUTE-FORCE-001",
                     title="Possible SSH brute-force attack",
                     severity="high" if len(failures) >= threshold * 2 else "medium",
@@ -104,7 +117,7 @@ def detect_alerts(
         )
         if len(invalid_window) >= 3:
             alerts.append(
-                Alert(
+                _build_alert(
                     rule_id="SSH-USER-PROBING-001",
                     title="Possible SSH username probing",
                     severity="medium",
@@ -143,7 +156,7 @@ def detect_alerts(
             ]
             if len(preceding) >= threshold:
                 alerts.append(
-                    Alert(
+                    _build_alert(
                         rule_id="SSH-SUCCESS-AFTER-FAIL-001",
                         title="Successful SSH login after repeated failures",
                         severity="high",
