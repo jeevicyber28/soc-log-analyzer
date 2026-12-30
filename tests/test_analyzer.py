@@ -1,4 +1,6 @@
+import csv
 from datetime import datetime
+import io
 import json
 from pathlib import Path
 
@@ -6,6 +8,7 @@ import pytest
 
 from soc_analyzer import build_report, detect_alerts, parse_line, parse_lines
 from soc_analyzer.cli import main as cli_main
+from soc_analyzer.report import export_alerts_csv, sanitize_csv_cell
 
 
 FAILED = (
@@ -47,6 +50,8 @@ def test_brute_force_alert_is_created():
     assert len(brute_force) == 1
     assert brute_force[0].event_count == 5
     assert brute_force[0].severity == "medium"
+    assert brute_force[0].mitre_tactic == "Credential Access"
+    assert brute_force[0].mitre_technique == "T1110"
 
 
 def test_success_after_repeated_failures_is_high_severity():
@@ -60,6 +65,8 @@ def test_success_after_repeated_failures_is_high_severity():
     assert len(matching) == 1
     assert matching[0].severity == "high"
     assert matching[0].event_count == 6
+    assert matching[0].mitre_tactic == "Initial Access"
+    assert matching[0].mitre_technique == "T1078"
 
 
 def test_invalid_user_probing_alert_is_created():
@@ -72,6 +79,8 @@ def test_invalid_user_probing_alert_is_created():
     probing = [alert for alert in alerts if alert.rule_id == "SSH-USER-PROBING-001"]
     assert len(probing) == 1
     assert probing[0].event_count == 3
+    assert probing[0].mitre_tactic == "Discovery"
+    assert probing[0].mitre_technique == "T1087"
 
 
 def test_lowercase_invalid_user_failed_password_triggers_probing_alert():
@@ -100,6 +109,23 @@ def test_report_contains_summary_counts():
     assert report["summary"]["events_analyzed"] == 2
     assert report["summary"]["failed_logins"] == 1
     assert report["summary"]["successful_logins"] == 1
+
+
+def test_csv_export_neutralizes_formulas_and_includes_mitre_columns():
+    assert sanitize_csv_cell("=CMD|'calc'!A0") == "'=CMD|'calc'!A0"
+    assert sanitize_csv_cell("  +SUM(1,2)") == "'  +SUM(1,2)"
+    assert sanitize_csv_cell("\n@evil") == "'\n@evil"
+    assert sanitize_csv_cell("alice") == "alice"
+
+    lines = [
+        f"Aug 25 09:0{i}:00 lab-host sshd[40{i}]: Failed password for =admin from 198.51.100.90 port 5000{i} ssh2"
+        for i in range(1, 6)
+    ]
+    alerts = detect_alerts(parse_lines(lines, year=2026), threshold=5, window=600)
+    rows = list(csv.DictReader(io.StringIO(export_alerts_csv(alerts))))
+    assert len(rows) == 1
+    assert rows[0]["mitre_technique"] == "T1110"
+    assert rows[0]["username"] == "'=admin"
 
 
 def test_invalid_detection_configuration_is_rejected():
@@ -183,16 +209,23 @@ def test_pam_rhost_first_and_failed_publickey_and_ipv6_parsing():
     assert ev3.username == "deploy"
 
 
-def test_cli_generates_json_report_and_handles_invalid_args(tmp_path):
+def test_cli_generates_json_and_csv_reports_and_handles_invalid_args(tmp_path):
     sample = Path(__file__).resolve().parent.parent / "samples" / "auth.log"
     out_file = tmp_path / "nested" / "report.json"
+    csv_file = tmp_path / "nested" / "alerts.csv"
 
-    rc = cli_main([str(sample), "--year", "2026", "--output", str(out_file)])
+    rc = cli_main([str(sample), "--year", "2026", "--output", str(out_file), "--csv", str(csv_file)])
     assert rc == 0
     payload = json.loads(out_file.read_text(encoding="utf-8"))
     assert payload["summary"]["events_analyzed"] == 11
     assert payload["summary"]["alerts"] == 3
+    assert payload["alerts"][0]["mitre_technique"]
+
+    csv_rows = list(csv.DictReader(io.StringIO(csv_file.read_text(encoding="utf-8"))))
+    assert len(csv_rows) == 3
+    assert {row["mitre_technique"] for row in csv_rows} == {"T1110", "T1087", "T1078"}
 
     assert cli_main([str(sample), "--year", "0"]) == 2
     assert cli_main([str(tmp_path / "missing.log")]) == 2
     assert cli_main([str(sample), "--output", str(tmp_path)]) == 2
+    assert cli_main([str(sample), "--csv", str(tmp_path)]) == 2
