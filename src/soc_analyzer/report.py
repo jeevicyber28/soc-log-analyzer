@@ -3,11 +3,38 @@
 from __future__ import annotations
 
 from collections import Counter
+import csv
 from datetime import datetime, timezone
+import io
 from typing import Iterable
 
 from .detections import Alert
 from .parser import AuthEvent
+
+_DANGEROUS_CSV_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
+
+ALERT_CSV_FIELDS = (
+    "rule_id",
+    "title",
+    "severity",
+    "mitre_tactic",
+    "mitre_technique",
+    "source_ip",
+    "username",
+    "first_seen",
+    "last_seen",
+    "event_count",
+    "evidence_lines",
+    "description",
+)
+
+
+def sanitize_csv_cell(value: object) -> object:
+    """Neutralize spreadsheet formula-injection prefixes (including leading spaces)."""
+    if isinstance(value, str):
+        if value.startswith(_DANGEROUS_CSV_PREFIXES) or value.lstrip(" ").startswith(_DANGEROUS_CSV_PREFIXES):
+            return "'" + value
+    return value
 
 
 def build_report(
@@ -45,3 +72,17 @@ def build_report(
         "events": [event.to_dict() for event in event_list],
         "alerts": [alert.to_dict() for alert in alert_list],
     }
+
+
+def export_alerts_csv(alerts: Iterable[Alert]) -> str:
+    """Render detected alerts as formula-safe CSV text."""
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=ALERT_CSV_FIELDS, lineterminator="\n")
+    writer.writeheader()
+    for alert in alerts:
+        data = alert.to_dict()
+        data["username"] = data["username"] or ""
+        data["evidence_lines"] = ",".join(map(str, alert.evidence_lines))
+        safe_row = {field: sanitize_csv_cell(data.get(field, "")) for field in ALERT_CSV_FIELDS}
+        writer.writerow(safe_row)
+    return buf.getvalue()
